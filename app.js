@@ -464,16 +464,25 @@
     var it = findItem(id);
     if (!it) return;
     if (!cfg.token) { toast('先在「我的」里填 GitHub token'); return; }
-    if (!confirm('删除「' + it.name + '」？')) return;
-    updateMenu(function (m) {
-      (m.categories || []).forEach(function (c) {
-        if (c.items) c.items = c.items.filter(function (x) { return x.id !== id; });
+    openModal('<h2>删除「' + esc(it.name) + '」？</h2>' +
+      '<button id="delYes" class="primary">删除</button>');
+    $('#delYes').addEventListener('click', function () {
+      var btn = $('#delYes');
+      btn.disabled = true;
+      updateMenu(function (m) {
+        (m.categories || []).forEach(function (c) {
+          if (c.items) c.items = c.items.filter(function (x) { return x.id !== id; });
+        });
+      }).then(function () {
+        delete sel[id];
+        closeModal();
+        renderAll();
+        toast('已删除');
+      }).catch(function (e) {
+        btn.disabled = false;
+        toast('删除失败 · ' + e.message);
       });
-    }).then(function () {
-      delete sel[id];
-      renderAll();
-      toast('已删除');
-    }).catch(function (e) { toast('删除失败 · ' + e.message); });
+    });
   }
 
   // ---------- 交互 ----------
