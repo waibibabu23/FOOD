@@ -90,6 +90,11 @@ main { flex: 1 1 auto; overflow-y: auto; -webkit-overflow-scrolling: touch; }
 .seg-btn.on { background: #111; border-color: #111; color: #fff; }
 .stars.big { margin-left: 0; margin-top: 8px; }
 .stars.big .star { font-size: 26px; }
+#checkoutInfo { cursor: pointer; }
+.sel-list { margin: 12px 0; }
+.sel-row { display: flex; align-items: center; gap: 10px; padding: 8px 0; border-bottom: 1px solid var(--line); }
+.sel-name { flex: 1; font-size: 14px; }
+.sel-price { font-size: 14px; color: var(--muted); font-variant-numeric: tabular-nums; }
 
 /* 我的 */
 .form { padding: 16px; display: flex; flex-direction: column; gap: 14px; }

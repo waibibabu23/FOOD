@@ -20,6 +20,16 @@
   function lsGet(k, d) { try { var v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch (e) { return d; } }
   function lsSet(k, v) { localStorage.setItem(k, JSON.stringify(v)); }
 
+  function fetchT(url, opts, ms) {
+    opts = opts || {};
+    if (typeof AbortController === 'undefined') return fetch(url, opts);
+    var ctl = new AbortController();
+    var timer = setTimeout(function () { try { ctl.abort(); } catch (e) {} }, ms || 12000);
+    opts.signal = ctl.signal;
+    return fetch(url, opts).then(function (r) { clearTimeout(timer); return r; },
+      function (e) { clearTimeout(timer); throw e; });
+  }
+
   function b64enc(text) {
     var bytes = new TextEncoder().encode(text);
     var bin = '';
@@ -40,6 +50,7 @@
   var sel = {};
   var currentTab = 'menu';
   var syncing = false;
+  var syncStarted = 0;
   var lastSyncAt = null;
   var toastTimer = null;
   var editMode = false;
@@ -64,7 +75,7 @@
       headers['Content-Type'] = 'application/json';
       init.body = JSON.stringify(opts.body);
     }
-    return fetch(API + path, init).then(function (r) {
+    return fetchT(API + path, init, 15000).then(function (r) {
       if (!r.ok) {
         return r.text().then(function (t) {
           var msg = 'HTTP ' + r.status;
@@ -78,6 +89,16 @@
     });
   }
 
+  // 用 API 拿原始内容（raw.githubusercontent 在部分网络下不可用时兜底）
+  function ghRawResp(path) {
+    var headers = { 'Accept': 'application/vnd.github.raw+json' };
+    if (cfg.token) headers['Authorization'] = 'Bearer ' + cfg.token;
+    return fetchT(API + path, { headers: headers, cache: 'no-store' }, 12000).then(function (r) {
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      return r;
+    });
+  }
+
   function putFile(path, text, message, sha) {
     var body = { message: message, content: b64enc(text) };
     if (sha) body.sha = sha;
@@ -85,9 +106,11 @@
   }
 
   function pullMenu() {
-    return fetch(RAW + '/data/menu.json?t=' + Date.now(), { cache: 'no-store' }).then(function (r) {
+    return fetchT(RAW + '/data/menu.json?t=' + Date.now(), { cache: 'no-store' }, 10000).then(function (r) {
       if (!r.ok) throw new Error('菜单读取失败 HTTP ' + r.status);
       return r.json();
+    }).catch(function () {
+      return ghRawResp('/contents/data/menu.json').then(function (r) { return r.json(); });
     }).then(function (m) {
       menu = m;
       lsSet(K.menu, m);
@@ -98,9 +121,15 @@
     return gh('/contents/data/orders').then(function (list) {
       var files = (list || []).filter(function (f) { return f.type === 'file' && /\.json$/.test(f.name); });
       return Promise.all(files.map(function (f) {
-        return fetch(f.download_url + '?t=' + Date.now(), { cache: 'no-store' })
+        return fetchT(f.download_url + '?t=' + Date.now(), { cache: 'no-store' }, 10000)
           .then(function (r) { return r.ok ? r.json() : null; })
-          .catch(function () { return null; });
+          .catch(function () { return null; })
+          .then(function (j) {
+            if (j) return j;
+            return ghRawResp('/contents/data/orders/' + encodeURIComponent(f.name))
+              .then(function (r) { return r.json(); })
+              .catch(function () { return null; });
+          });
       }));
     }, function (e) {
       if (e.status === 404) return [];
@@ -130,8 +159,9 @@
   }
 
   function syncNow() {
-    if (syncing) return;
+    if (syncing && Date.now() - syncStarted < 60000) return;
     syncing = true;
+    syncStarted = Date.now();
     setSync('同步中…');
     return flushPending()
       .then(pullMenu)
@@ -143,7 +173,8 @@
       })
       .catch(function (e) {
         var msg = e.message || '网络错误';
-        if (/rate limit/i.test(msg)) msg = 'GitHub 限流，稍后再试或到「我的」填 token';
+        if (e && e.name === 'AbortError') msg = '网络超时，稍后再试';
+        else if (/rate limit/i.test(msg)) msg = 'GitHub 限流，稍后再试或到「我的」填 token';
         else if (/Bad credentials/i.test(msg)) msg = 'token 无效或已过期，请到「我的」更新';
         else if (!e.status) msg = '网络不可用，显示本地数据';
         setSync('同步失败 · ' + msg);
@@ -242,18 +273,23 @@
     if (!p || photoCache[p] || photoPending[p]) return;
     if (!/^data\//.test(p)) return;
     photoPending[p] = true;
-    fetch(photoUrl(p)).then(function (r) { return r.ok ? r.blob() : null; }).then(function (blob) {
-      if (!blob) { delete photoPending[p]; return; }
-      var fr = new FileReader();
-      fr.onload = function () {
-        photoCacheSave(p, fr.result).then(function () {
-          delete photoPending[p];
-          renderMenu();
-        });
-      };
-      fr.onerror = function () { delete photoPending[p]; };
-      fr.readAsDataURL(blob);
-    }).catch(function () { delete photoPending[p]; });
+    fetchT(photoUrl(p), {}, 10000)
+      .then(function (r) { if (r.ok) return r.blob(); throw new Error('HTTP ' + r.status); })
+      .catch(function () {
+        return ghRawResp('/contents/' + p).then(function (r) { return r.blob(); });
+      })
+      .then(function (blob) {
+        if (!blob) { delete photoPending[p]; return; }
+        var fr = new FileReader();
+        fr.onload = function () {
+          photoCacheSave(p, fr.result).then(function () {
+            delete photoPending[p];
+            renderMenu();
+          });
+        };
+        fr.onerror = function () { delete photoPending[p]; };
+        fr.readAsDataURL(blob);
+      }).catch(function () { delete photoPending[p]; });
   }
 
   function linkify(text) {
@@ -317,7 +353,7 @@
     (menu.categories || []).forEach(function (cat) {
       (cat.items || []).forEach(function (it) {
         var q = sel[it.id] || 0;
-        if (q > 0) out.push({ name: it.name, price: it.price, qty: q });
+        if (q > 0) out.push({ id: it.id, name: it.name, price: it.price, qty: q });
       });
     });
     return out;
@@ -413,7 +449,7 @@
     if (!show) return;
     var n = 0, total = 0;
     items.forEach(function (it) { n += it.qty; total += it.price * it.qty; });
-    $('#checkoutInfo').textContent = '共 ' + n + ' 份 · ¥' + total;
+    $('#checkoutInfo').textContent = '共 ' + n + ' 份 · ¥' + total + ' ›';
   }
 
   function starsStatic(o) {
@@ -764,7 +800,51 @@
     openModal(html);
   }
 
+  function openCheckoutSheet() {
+    var items = selectedItems();
+    if (!items.length) return;
+    var total = 0, n = 0;
+    items.forEach(function (i) { total += i.price * i.qty; n += i.qty; });
+    var rows = items.map(function (it) {
+      return '<div class="sel-row">' +
+        '<span class="sel-name">' + esc(it.name) + '</span>' +
+        '<span class="sel-price">¥' + (it.price * it.qty) + '</span>' +
+        '<div class="stepper">' +
+        '<button data-sact="minus" data-id="' + esc(it.id) + '">−</button>' +
+        '<span class="qty">' + it.qty + '</span>' +
+        '<button class="plus" data-sact="plus" data-id="' + esc(it.id) + '">+</button>' +
+        '</div></div>';
+    }).join('');
+    openModal('<h2>已选 ' + n + ' 份 · ¥' + total + '</h2>' +
+      '<div class="sel-list">' + rows + '</div>' +
+      '<button id="selClear" class="linkbtn">清空</button>' +
+      '<button id="selSubmit" class="primary">提交订单</button>');
+  }
+
   function onModalBodyClick(e) {
+    var sb = e.target.closest('button[data-sact]');
+    if (sb) {
+      var sid = sb.dataset.id;
+      if (sb.dataset.sact === 'plus') sel[sid] = (sel[sid] || 0) + 1;
+      else { sel[sid] = (sel[sid] || 0) - 1; if (sel[sid] <= 0) delete sel[sid]; }
+      renderMenu();
+      renderCheckout();
+      if (!selectedItems().length) { closeModal(); return; }
+      openCheckoutSheet();
+      return;
+    }
+    if (e.target.id === 'selClear') {
+      sel = {};
+      renderMenu();
+      renderCheckout();
+      closeModal();
+      return;
+    }
+    if (e.target.id === 'selSubmit') {
+      closeModal();
+      submitOrder();
+      return;
+    }
     if (!oTmp) return;
     var seg = e.target.closest('.seg-btn');
     if (seg) {
@@ -930,6 +1010,7 @@
     var items = selectedItems();
     if (!items.length) return;
     var total = items.reduce(function (s, i) { return s + i.price * i.qty; }, 0);
+    items = items.map(function (i) { return { name: i.name, price: i.price, qty: i.qty }; });
     var now = new Date();
     var order = {
       v: 1,
@@ -1009,6 +1090,7 @@
     renderMenu();
   });
   $('#btnSubmit').addEventListener('click', submitOrder);
+  $('#checkoutInfo').addEventListener('click', openCheckoutSheet);
   $('#btnSync').addEventListener('click', function () { syncNow(); });
   $('#btnSaveCfg').addEventListener('click', saveCfg);
   $('#btnOrderEdit').addEventListener('click', toggleOrderEdit);
@@ -1027,7 +1109,7 @@
   renderAll();
   photoCacheLoad().then(function () { renderMenu(); });
   if (!menu) {
-    fetch('data/menu.json?t=' + Date.now()).then(function (r) { return r.json(); }).then(function (m) {
+    fetchT('data/menu.json?t=' + Date.now(), {}, 8000).then(function (r) { return r.json(); }).then(function (m) {
       if (!menu && m && m.categories) { menu = m; lsSet(K.menu, m); renderAll(); }
     }).catch(function () {});
   }
