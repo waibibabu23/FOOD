@@ -400,10 +400,14 @@
   function openDetail(id) {
     var it = findItem(id);
     if (!it) return;
+    var prepHtml = prepTableHtml(it.prep);
+    if (!it.photo && !prepHtml && !it.tutorial) {
+      toast('这道菜还没有备菜清单和教程');
+      return;
+    }
     var html = '';
     if (it.photo) html += '<img class="detail-photo" src="' + esc(photoUrl(it.photo)) + '" alt="">';
     html += '<h2>' + esc(it.name) + '</h2><div class="detail-price">¥' + it.price + '</div>';
-    var prepHtml = prepTableHtml(it.prep);
     if (prepHtml) {
       var psum = prepSum(it.prep);
       html += '<h3>备菜清单</h3>' + prepHtml +

@@ -87,6 +87,10 @@ details .primary { margin-top: 10px; }
 /* 弹层 */
 #modal { position: fixed; inset: 0; background: rgba(0, 0, 0, .35); display: none; align-items: flex-end; justify-content: center; z-index: 30; }
 #modal.show { display: flex; }
+@media (min-width: 700px) {
+  #modal { align-items: center; }
+  .modal-card { border-radius: 12px; }
+}
 .modal-card { position: relative; background: #fff; width: 100%; max-width: 560px; max-height: 88vh; overflow-y: auto; border-radius: 12px 12px 0 0; padding: 20px 16px calc(20px + env(safe-area-inset-bottom)); }
 #modalClose { position: absolute; right: 6px; top: 4px; font-size: 24px; color: var(--muted); padding: 2px 10px; }
 #modalBody h2 { margin: 0 0 4px; font-size: 18px; }
