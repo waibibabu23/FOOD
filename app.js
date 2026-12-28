@@ -45,6 +45,8 @@
   var editMode = false;
   var edClearPhoto = false;
   var catFilter = '';
+  var orderEdit = false;
+  var orderSel = {};
 
   // ---------- GitHub ----------
 
@@ -344,16 +346,19 @@
   }
 
   function renderOrders() {
+    Object.keys(orderSel).forEach(function (k) { if (!findOrder(k)) delete orderSel[k]; });
     var list = pending.map(function (p) {
       return Object.assign({}, p.order, { _pending: true });
     }).concat(orders);
     list.sort(function (a, b) { return String(b.at || '').localeCompare(String(a.at || '')); });
     var el = $('#orderList');
-    if (!list.length) { el.innerHTML = '<div class="empty">暂无订单</div>'; return; }
+    if (!list.length) { el.innerHTML = '<div class="empty">暂无订单</div>'; updateOrderSelInfo(); return; }
     el.innerHTML = list.map(function (o) {
       var done = o.status === 'done';
-      return '<div class="order">' +
+      var picked = !!orderSel[o.id];
+      return '<div class="order' + (orderEdit ? ' edit' : '') + (picked ? ' picked' : '') + '" data-id="' + esc(o.id) + '">' +
         '<div class="o-top">' +
+        (orderEdit ? '<span class="o-check' + (picked ? ' on' : '') + '">' + (picked ? '✓' : '') + '</span>' : '') +
         '<span class="o-time">' + fmtTime(o.at) + '</span>' +
         (o._pending ? '<span class="badge">待同步</span>' : '') +
         '<span class="o-total">¥' + (o.total || 0) + '</span>' +
@@ -361,13 +366,14 @@
         '<div class="o-items">' + (o.items || []).map(function (i) {
           return esc(i.name) + ' ×' + i.qty;
         }).join('、') + '</div>' +
-        '<div class="o-foot">' +
-        '<button class="status-btn' + (done ? ' done' : '') + '" data-act="status" data-id="' + esc(o.id) + '">' +
-        (done ? '已完成' : '未完成') + '</button>' +
-        starsHtml(o) +
-        '</div>' +
+        (orderEdit ? '' : '<div class="o-foot">' +
+          '<button class="status-btn' + (done ? ' done' : '') + '" data-act="status" data-id="' + esc(o.id) + '">' +
+          (done ? '已完成' : '未完成') + '</button>' +
+          starsHtml(o) +
+          '</div>') +
         '</div>';
     }).join('');
+    updateOrderSelInfo();
   }
 
   function renderMe() {
@@ -644,6 +650,14 @@
   }
 
   function onOrderClick(e) {
+    if (orderEdit) {
+      var card = e.target.closest('.order');
+      if (!card || !card.dataset.id) return;
+      var cid = card.dataset.id;
+      if (orderSel[cid]) delete orderSel[cid]; else orderSel[cid] = true;
+      renderOrders();
+      return;
+    }
     var b = e.target.closest('button[data-act]');
     if (!b) return;
     var id = b.dataset.id;
@@ -651,16 +665,101 @@
     var o = findOrder(id);
     if (!o) return;
     if (b.dataset.act === 'status') {
-      var next = o.status === 'done' ? 'open' : 'done';
+      var prevStatus = o.status;
+      var next = prevStatus === 'done' ? 'open' : 'done';
+      o.status = next;
+      renderOrders();
       updateOrder(id, { status: next }).then(function () {
         toast(next === 'done' ? '已完成' : '未完成');
-      }).catch(function (err) { toast('改不了 · ' + err.message); });
+      }).catch(function (err) {
+        o.status = prevStatus; renderOrders();
+        toast('改不了 · ' + err.message);
+      });
     } else if (b.dataset.act === 'rate') {
       var v = Number(b.dataset.v);
-      var cur = Number(o.rating) || 0;
-      var nv = cur === v ? 0 : v;
-      updateOrder(id, { rating: nv }).catch(function (err) { toast('改不了 · ' + err.message); });
+      var prevRating = Number(o.rating) || 0;
+      var nv = prevRating === v ? 0 : v;
+      o.rating = nv;
+      renderOrders();
+      updateOrder(id, { rating: nv }).catch(function (err) {
+        o.rating = prevRating; renderOrders();
+        toast('改不了 · ' + err.message);
+      });
     }
+  }
+
+  function selectedOrderIds() {
+    var ids = [];
+    orders.forEach(function (o) { if (orderSel[o.id]) ids.push(o.id); });
+    pending.forEach(function (p) { if (orderSel[p.order.id]) ids.push(p.order.id); });
+    return ids;
+  }
+
+  function updateOrderSelInfo() {
+    var n = selectedOrderIds().length;
+    var info = $('#orderSelInfo');
+    if (info) info.textContent = '已选 ' + n + ' 单';
+    var btn = $('#btnOrderDelete');
+    if (btn) btn.disabled = n === 0;
+  }
+
+  function toggleOrderEdit() {
+    if (!orderEdit && !cfg.token) { toast('先在「我的」里填 GitHub token'); switchTab('me'); return; }
+    orderEdit = !orderEdit;
+    orderSel = {};
+    $('#btnOrderEdit').textContent = orderEdit ? '完成' : '编辑';
+    $('#orderActions').classList.toggle('show', orderEdit && currentTab === 'orders');
+    renderOrders();
+  }
+
+  function deleteOrder(id) {
+    var pi = -1;
+    pending.forEach(function (x, i) { if (x.order.id === id) pi = i; });
+    if (pi >= 0) {
+      pending.splice(pi, 1);
+      lsSet(K.pending, pending);
+      return Promise.resolve();
+    }
+    var path = 'data/orders/' + id + '.json';
+    return gh('/contents/' + path).then(function (j) {
+      return gh('/contents/' + path, { method: 'DELETE', body: { message: 'delete order ' + id, sha: j.sha } });
+    }).then(function () {
+      orders = orders.filter(function (x) { return x.id !== id; });
+      lsSet(K.orders, orders);
+    });
+  }
+
+  function doDeleteOrders(ids) {
+    var btn = $('#delOrdersYes');
+    if (btn) btn.disabled = true;
+    var failed = 0;
+    var chain = Promise.resolve();
+    ids.forEach(function (id) {
+      chain = chain.then(function () {
+        return deleteOrder(id).catch(function () { failed++; });
+      });
+    });
+    chain.then(function () {
+      closeModal();
+      orderSel = {};
+      renderOrders();
+      toast(failed ? ('有 ' + failed + ' 单删除失败') : ('已删除 ' + ids.length + ' 单'));
+    });
+  }
+
+  function askDeleteOrders() {
+    var ids = selectedOrderIds();
+    if (!ids.length) return;
+    var lines = ids.map(function (id) {
+      var o = findOrder(id);
+      if (!o) return '';
+      return '<div>' + fmtTime(o.at) + ' · ¥' + (o.total || 0) + ' · ' +
+        (o.items || []).map(function (i) { return esc(i.name) + '×' + i.qty; }).join('、') + '</div>';
+    }).join('');
+    openModal('<h2>删除 ' + ids.length + ' 张订单？</h2>' +
+      '<div class="del-list">' + lines + '</div>' +
+      '<button id="delOrdersYes" class="primary">确认删除</button>');
+    $('#delOrdersYes').addEventListener('click', function () { doDeleteOrders(ids); });
   }
 
   function switchTab(name) {
@@ -673,6 +772,7 @@
     });
     renderPageTitle();
     renderCheckout();
+    $('#orderActions').classList.toggle('show', orderEdit && name === 'orders');
   }
 
   function toast(msg) {
@@ -786,6 +886,8 @@
   $('#btnSubmit').addEventListener('click', submitOrder);
   $('#btnSync').addEventListener('click', function () { syncNow(); });
   $('#btnSaveCfg').addEventListener('click', saveCfg);
+  $('#btnOrderEdit').addEventListener('click', toggleOrderEdit);
+  $('#btnOrderDelete').addEventListener('click', askDeleteOrders);
   $('#btnEdit').addEventListener('click', toggleEdit);
   $('#btnAddDish').addEventListener('click', function () { openEditor(null); });
   $('#modal').addEventListener('click', function (e) {
