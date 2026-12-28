@@ -79,11 +79,6 @@
       "name": "饮品",
       "items": [
         {
-          "id": "d1",
-          "name": "可乐",
-          "price": 5
-        },
-        {
           "id": "d2",
           "name": "酸梅汤",
           "price": 8
