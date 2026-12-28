@@ -76,10 +76,13 @@
   }
 
   function pullMenu() {
-    return gh('/contents/data/menu.json').then(function (j) {
-      menu = JSON.parse(b64dec(j.content));
-      menuSha = j.sha;
-      lsSet(K.menu, menu);
+    return fetch(RAW + '/data/menu.json?t=' + Date.now(), { cache: 'no-store' }).then(function (r) {
+      if (!r.ok) throw new Error('菜单读取失败 HTTP ' + r.status);
+      return r.json();
+    }).then(function (m) {
+      menu = m;
+      menuSha = null;
+      lsSet(K.menu, m);
     });
   }
 
@@ -131,7 +134,10 @@
         renderAll();
       })
       .catch(function (e) {
-        setSync('同步失败 · ' + e.message);
+        var msg = e.message || '网络错误';
+        if (/rate limit/i.test(msg)) msg = 'GitHub 限流，稍后再试或到「我的」填 token';
+        else if (!e.status) msg = '网络不可用，显示本地数据';
+        setSync('同步失败 · ' + msg);
       })
       .then(function () { syncing = false; });
   }
@@ -367,8 +373,13 @@
   document.addEventListener('visibilitychange', function () {
     if (!document.hidden) syncNow();
   });
-  setInterval(function () { if (!document.hidden) syncNow(); }, 120000);
+  setInterval(function () { if (!document.hidden) syncNow(); }, 300000);
 
   renderAll();
+  if (!menu) {
+    fetch('data/menu.json?t=' + Date.now()).then(function (r) { return r.json(); }).then(function (m) {
+      if (!menu && m && m.categories) { menu = m; lsSet(K.menu, m); renderAll(); }
+    }).catch(function () {});
+  }
   syncNow();
 })();
