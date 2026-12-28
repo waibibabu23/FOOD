@@ -47,6 +47,11 @@
   var catFilter = '';
   var orderEdit = false;
   var orderSel = {};
+  var oTmp = null;
+  var oTmpId = null;
+  var photoCache = {};
+  var photoPending = {};
+  var dbPromise = null;
 
   // ---------- GitHub ----------
 
@@ -180,6 +185,77 @@
     return RAW + '/' + String(p).replace(/^\.?\//, '');
   }
 
+  function photoDb() {
+    if (!dbPromise) {
+      dbPromise = new Promise(function (resolve, reject) {
+        var req;
+        try { req = indexedDB.open('fooddb', 1); } catch (e) { reject(e); return; }
+        req.onupgradeneeded = function () {
+          var d = req.result;
+          if (!d.objectStoreNames.contains('photos')) d.createObjectStore('photos');
+        };
+        req.onsuccess = function () { resolve(req.result); };
+        req.onerror = function () { reject(req.error); };
+      });
+    }
+    return dbPromise;
+  }
+
+  function photoCacheLoad() {
+    return photoDb().then(function (d) {
+      return new Promise(function (resolve) {
+        try {
+          var tx = d.transaction('photos', 'readonly');
+          var req = tx.objectStore('photos').openCursor();
+          var out = {};
+          req.onsuccess = function () {
+            var cur = req.result;
+            if (cur) { out[cur.key] = cur.value; cur.continue(); }
+            else { photoCache = out; resolve(); }
+          };
+          req.onerror = function () { resolve(); };
+        } catch (e) { resolve(); }
+      });
+    }).catch(function () {});
+  }
+
+  function photoCacheSave(path, dataUrl) {
+    photoCache[path] = dataUrl;
+    return photoDb().then(function (d) {
+      return new Promise(function (resolve) {
+        try {
+          var tx = d.transaction('photos', 'readwrite');
+          tx.objectStore('photos').put(dataUrl, path);
+          tx.oncomplete = function () { resolve(); };
+          tx.onerror = function () { resolve(); };
+        } catch (e) { resolve(); }
+      });
+    }).catch(function () {});
+  }
+
+  function photoSrc(p) {
+    if (!p) return '';
+    return photoCache[p] ? photoCache[p] : photoUrl(p);
+  }
+
+  function ensurePhoto(p) {
+    if (!p || photoCache[p] || photoPending[p]) return;
+    if (!/^data\//.test(p)) return;
+    photoPending[p] = true;
+    fetch(photoUrl(p)).then(function (r) { return r.ok ? r.blob() : null; }).then(function (blob) {
+      if (!blob) { delete photoPending[p]; return; }
+      var fr = new FileReader();
+      fr.onload = function () {
+        photoCacheSave(p, fr.result).then(function () {
+          delete photoPending[p];
+          renderMenu();
+        });
+      };
+      fr.onerror = function () { delete photoPending[p]; };
+      fr.readAsDataURL(blob);
+    }).catch(function () { delete photoPending[p]; });
+  }
+
   function linkify(text) {
     return esc(text).replace(/(https?:\/\/[^\s<>"'，。；！？）]+)/g, function (u) {
       return '<a href="' + u + '" rel="noopener">' + u + '</a>';
@@ -277,7 +353,7 @@
   // ---------- 渲染 ----------
 
   function thumb(it) {
-    return it.photo ? '<img class="thumb" src="' + esc(photoUrl(it.photo)) + '" alt="">' : '';
+    return it.photo ? '<img class="thumb" src="' + esc(photoSrc(it.photo)) + '" alt="">' : '';
   }
 
   function renderCatBar() {
@@ -322,6 +398,11 @@
         }).join('') +
         '</section>';
     }).join('');
+    if (menu && menu.categories) {
+      menu.categories.forEach(function (c) {
+        (c.items || []).forEach(function (it) { if (it.photo) ensurePhoto(it.photo); });
+      });
+    }
   }
 
   function renderCheckout() {
@@ -335,14 +416,11 @@
     $('#checkoutInfo').textContent = '共 ' + n + ' 份 · ¥' + total;
   }
 
-  function starsHtml(o) {
+  function starsStatic(o) {
     var r = Number(o.rating) || 0;
     var s = '';
-    for (var i = 1; i <= 5; i++) {
-      s += '<button class="star' + (i <= r ? ' on' : '') + '" data-act="rate" data-id="' + esc(o.id) +
-        '" data-v="' + i + '">★</button>';
-    }
-    return '<div class="stars">' + s + '</div>';
+    for (var i = 1; i <= 5; i++) s += '<span class="star' + (i <= r ? ' on' : '') + '">★</span>';
+    return '<span class="stars">' + s + '</span>';
   }
 
   function renderOrders() {
@@ -367,9 +445,9 @@
           return esc(i.name) + ' ×' + i.qty;
         }).join('、') + '</div>' +
         (orderEdit ? '' : '<div class="o-foot">' +
-          '<button class="status-btn' + (done ? ' done' : '') + '" data-act="status" data-id="' + esc(o.id) + '">' +
-          (done ? '已完成' : '未完成') + '</button>' +
-          starsHtml(o) +
+          '<span class="status-btn' + (done ? ' done' : '') + '">' + (done ? '已完成' : '未完成') + '</span>' +
+          starsStatic(o) +
+          '<span class="o-chev">›</span>' +
           '</div>') +
         '</div>';
     }).join('');
@@ -399,7 +477,7 @@
     $('#modalBody').innerHTML = html;
     $('#modal').classList.add('show');
   }
-  function closeModal() { $('#modal').classList.remove('show'); }
+  function closeModal() { $('#modal').classList.remove('show'); oTmp = null; oTmpId = null; }
 
   function openDetail(id) {
     var it = findItem(id);
@@ -410,7 +488,7 @@
       return;
     }
     var html = '';
-    if (it.photo) html += '<img class="detail-photo" src="' + esc(photoUrl(it.photo)) + '" alt="">';
+    if (it.photo) html += '<img class="detail-photo" src="' + esc(photoSrc(it.photo)) + '" alt="">';
     html += '<h2>' + esc(it.name) + '</h2><div class="detail-price">¥' + it.price + '</div>';
     if (prepHtml) {
       var psum = prepSum(it.prep);
@@ -446,7 +524,7 @@
         return '<option' + (c === curCat ? ' selected' : '') + '>' + esc(c) + '</option>';
       }).join('') + '</select></label>' +
       '<label>照片<input id="edPhoto" type="file" accept="image/*"></label>' +
-      (it && it.photo ? '<div class="ed-photo"><img src="' + esc(photoUrl(it.photo)) + '" alt="">' +
+      (it && it.photo ? '<div class="ed-photo"><img src="' + esc(photoSrc(it.photo)) + '" alt="">' +
         '<button id="edPhotoClear" class="linkbtn">删除照片</button></div>' : '') +
       '<div class="prep-edit"><div class="prep-head">备菜清单</div>' +
       '<div class="prep-cols"><span>名称</span><span>数量</span><span>价格</span><span></span></div>' +
@@ -650,42 +728,89 @@
   }
 
   function onOrderClick(e) {
+    var card = e.target.closest('.order');
+    if (!card || !card.dataset.id) return;
+    var id = card.dataset.id;
     if (orderEdit) {
-      var card = e.target.closest('.order');
-      if (!card || !card.dataset.id) return;
-      var cid = card.dataset.id;
-      if (orderSel[cid]) delete orderSel[cid]; else orderSel[cid] = true;
+      if (orderSel[id]) delete orderSel[id]; else orderSel[id] = true;
       renderOrders();
       return;
     }
-    var b = e.target.closest('button[data-act]');
-    if (!b) return;
-    var id = b.dataset.id;
-    if (!cfg.token) { toast('先在「我的」里填 GitHub token'); return; }
+    openOrderModal(id);
+  }
+
+  function openOrderModal(id) {
     var o = findOrder(id);
     if (!o) return;
-    if (b.dataset.act === 'status') {
-      var prevStatus = o.status;
-      var next = prevStatus === 'done' ? 'open' : 'done';
-      o.status = next;
-      renderOrders();
-      updateOrder(id, { status: next }).then(function () {
-        toast(next === 'done' ? '已完成' : '未完成');
-      }).catch(function (err) {
-        o.status = prevStatus; renderOrders();
-        toast('改不了 · ' + err.message);
+    if (!cfg.token) { toast('先在「我的」里填 GitHub token'); return; }
+    oTmpId = id;
+    oTmp = { status: o.status === 'done' ? 'done' : 'open', rating: Number(o.rating) || 0 };
+    var html = '<h2>' + fmtTime(o.at) + ' · ¥' + (o.total || 0) + '</h2>' +
+      '<div class="o-items">' + (o.items || []).map(function (i) {
+        return esc(i.name) + ' ×' + i.qty;
+      }).join('、') + '</div>' +
+      '<div class="field-label">状态</div>' +
+      '<div class="seg">' +
+      '<button class="seg-btn' + (oTmp.status === 'open' ? ' on' : '') + '" data-status="open">未完成</button>' +
+      '<button class="seg-btn' + (oTmp.status === 'done' ? ' on' : '') + '" data-status="done">已完成</button>' +
+      '</div>' +
+      '<div class="field-label">评价</div>' +
+      '<div class="stars big" id="oStars">' +
+      [1, 2, 3, 4, 5].map(function (n) {
+        return '<button class="star' + (n <= oTmp.rating ? ' on' : '') + '" data-v="' + n + '">★</button>';
+      }).join('') +
+      '</div>' +
+      '<button id="oSubmit" class="primary">提交</button>';
+    openModal(html);
+  }
+
+  function onModalBodyClick(e) {
+    if (!oTmp) return;
+    var seg = e.target.closest('.seg-btn');
+    if (seg) {
+      oTmp.status = seg.dataset.status;
+      Array.prototype.forEach.call(document.querySelectorAll('.seg-btn'), function (b) {
+        b.classList.toggle('on', b.dataset.status === oTmp.status);
       });
-    } else if (b.dataset.act === 'rate') {
-      var v = Number(b.dataset.v);
-      var prevRating = Number(o.rating) || 0;
-      var nv = prevRating === v ? 0 : v;
-      o.rating = nv;
-      renderOrders();
-      updateOrder(id, { rating: nv }).catch(function (err) {
-        o.rating = prevRating; renderOrders();
-        toast('改不了 · ' + err.message);
-      });
+      return;
     }
+    var st = e.target.closest('#oStars .star');
+    if (st) {
+      var v = Number(st.dataset.v);
+      oTmp.rating = oTmp.rating === v ? 0 : v;
+      Array.prototype.forEach.call(document.querySelectorAll('#oStars .star'), function (b) {
+        b.classList.toggle('on', Number(b.dataset.v) <= oTmp.rating);
+      });
+      return;
+    }
+    if (e.target.closest('#oSubmit')) submitOrderModal();
+  }
+
+  function submitOrderModal() {
+    var id = oTmpId;
+    var o = findOrder(id);
+    if (!o || !oTmp) { closeModal(); return; }
+    var curStatus = o.status === 'done' ? 'done' : 'open';
+    var curRating = Number(o.rating) || 0;
+    var patch = {};
+    if (oTmp.status !== curStatus) patch.status = oTmp.status;
+    if (oTmp.rating !== curRating) patch.rating = oTmp.rating;
+    if (!Object.keys(patch).length) { closeModal(); return; }
+    var btn = $('#oSubmit');
+    if (btn) btn.disabled = true;
+    if (patch.status !== undefined) o.status = patch.status;
+    if (patch.rating !== undefined) o.rating = patch.rating;
+    renderOrders();
+    updateOrder(id, patch).then(function () {
+      closeModal();
+      toast('已保存');
+    }).catch(function (err) {
+      o.status = curStatus;
+      o.rating = curRating;
+      renderOrders();
+      if (btn) btn.disabled = false;
+      toast('保存失败 · ' + err.message);
+    });
   }
 
   function selectedOrderIds() {
@@ -893,12 +1018,14 @@
   $('#modal').addEventListener('click', function (e) {
     if (e.target.id === 'modal' || e.target.id === 'modalClose') closeModal();
   });
+  $('#modalBody').addEventListener('click', onModalBodyClick);
   document.addEventListener('visibilitychange', function () {
     if (!document.hidden) syncNow();
   });
   setInterval(function () { if (!document.hidden) syncNow(); }, 300000);
 
   renderAll();
+  photoCacheLoad().then(function () { renderMenu(); });
   if (!menu) {
     fetch('data/menu.json?t=' + Date.now()).then(function (r) { return r.json(); }).then(function (m) {
       if (!menu && m && m.categories) { menu = m; lsSet(K.menu, m); renderAll(); }

@@ -83,6 +83,13 @@ main { flex: 1 1 auto; overflow-y: auto; -webkit-overflow-scrolling: touch; }
 .o-check.on { background: #111; border-color: #111; }
 .order.picked { background: #fafafa; }
 .del-list { margin: 12px 0; font-size: 13px; color: #444; max-height: 180px; overflow-y: auto; }
+.o-chev { margin-left: 8px; color: #bbb; font-size: 18px; line-height: 1; }
+.field-label { margin-top: 16px; font-size: 13px; color: var(--muted); }
+.seg { display: flex; gap: 8px; margin-top: 8px; }
+.seg-btn { flex: 1; border: 1px solid var(--line); border-radius: 6px; padding: 8px 0; font-size: 14px; color: var(--muted); }
+.seg-btn.on { background: #111; border-color: #111; color: #fff; }
+.stars.big { margin-left: 0; margin-top: 8px; }
+.stars.big .star { font-size: 26px; }
 
 /* 我的 */
 .form { padding: 16px; display: flex; flex-direction: column; gap: 14px; }
