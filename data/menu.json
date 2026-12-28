@@ -3,7 +3,16 @@
   "categories": [
     {
       "name": "热菜",
-      "items": []
+      "items": [
+        {
+          "id": "dmy7d7j5lnih",
+          "name": "农家一碗香",
+          "price": 0,
+          "prep": [],
+          "tutorial": "",
+          "photo": "data/photos/dmy7d7j5lnih-my7d7j8n.jpg"
+        }
+      ]
     },
     {
       "name": "凉菜",
