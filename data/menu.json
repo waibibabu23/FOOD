@@ -48,13 +48,6 @@
           "id": "h8",
           "name": "酸辣土豆丝",
           "price": 18
-        },
-        {
-          "id": "dmy6odjjesw4",
-          "name": "测试菜",
-          "price": 1,
-          "prep": "测试配料",
-          "tutorial": "教程 https://example.com/x"
         }
       ]
     },
