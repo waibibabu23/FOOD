@@ -66,6 +66,12 @@ main { flex: 1 1 auto; overflow-y: auto; -webkit-overflow-scrolling: touch; }
 .o-total { margin-left: auto; font-weight: 600; font-variant-numeric: tabular-nums; }
 .o-items { margin-top: 4px; font-size: 14px; color: #444; }
 .badge { font-size: 11px; color: #fff; background: #999; border-radius: 3px; padding: 1px 4px; }
+.o-foot { display: flex; align-items: center; margin-top: 8px; }
+.status-btn { font-size: 12px; padding: 3px 10px; border: 1px solid var(--line); border-radius: 12px; color: var(--muted); }
+.status-btn.done { background: #111; border-color: #111; color: #fff; }
+.stars { margin-left: auto; display: flex; gap: 2px; }
+.star { font-size: 18px; line-height: 1; color: #cfcfcf; }
+.star.on { color: #111; }
 
 /* 我的 */
 .form { padding: 16px; display: flex; flex-direction: column; gap: 14px; }

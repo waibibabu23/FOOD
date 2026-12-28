@@ -137,6 +137,7 @@
       .catch(function (e) {
         var msg = e.message || '网络错误';
         if (/rate limit/i.test(msg)) msg = 'GitHub 限流，稍后再试或到「我的」填 token';
+        else if (/Bad credentials/i.test(msg)) msg = 'token 无效或已过期，请到「我的」更新';
         else if (!e.status) msg = '网络不可用，显示本地数据';
         setSync('同步失败 · ' + msg);
       })
@@ -332,6 +333,16 @@
     $('#checkoutInfo').textContent = '共 ' + n + ' 份 · ¥' + total;
   }
 
+  function starsHtml(o) {
+    var r = Number(o.rating) || 0;
+    var s = '';
+    for (var i = 1; i <= 5; i++) {
+      s += '<button class="star' + (i <= r ? ' on' : '') + '" data-act="rate" data-id="' + esc(o.id) +
+        '" data-v="' + i + '">★</button>';
+    }
+    return '<div class="stars">' + s + '</div>';
+  }
+
   function renderOrders() {
     var list = pending.map(function (p) {
       return Object.assign({}, p.order, { _pending: true });
@@ -340,6 +351,7 @@
     var el = $('#orderList');
     if (!list.length) { el.innerHTML = '<div class="empty">暂无订单</div>'; return; }
     el.innerHTML = list.map(function (o) {
+      var done = o.status === 'done';
       return '<div class="order">' +
         '<div class="o-top">' +
         '<span class="o-by">' + esc(o.by || '') + '</span>' +
@@ -350,6 +362,11 @@
         '<div class="o-items">' + (o.items || []).map(function (i) {
           return esc(i.name) + ' ×' + i.qty;
         }).join('、') + '</div>' +
+        '<div class="o-foot">' +
+        '<button class="status-btn' + (done ? ' done' : '') + '" data-act="status" data-id="' + esc(o.id) + '">' +
+        (done ? '已完成' : '未完成') + '</button>' +
+        starsHtml(o) +
+        '</div>' +
         '</div>';
     }).join('');
   }
@@ -369,7 +386,7 @@
   }
 
   function renderPageTitle() {
-    $('#pageTitle').textContent = ({ menu: '点菜', orders: '订单', me: '我的' })[currentTab] || '点菜';
+    $('#pageTitle').textContent = '爱的餐厅';
   }
 
   // ---------- 弹层 ----------
@@ -594,6 +611,56 @@
 
   // ---------- 交互 ----------
 
+  function findOrder(id) {
+    for (var i = 0; i < orders.length; i++) if (orders[i].id === id) return orders[i];
+    for (var j = 0; j < pending.length; j++) if (pending[j].order.id === id) return pending[j].order;
+    return null;
+  }
+
+  function updateOrder(id, patch) {
+    var p = pending.filter(function (x) { return x.order.id === id; })[0];
+    if (p) {
+      Object.assign(p.order, patch);
+      p.content = JSON.stringify(p.order);
+      lsSet(K.pending, pending);
+      renderOrders();
+      return Promise.resolve(p.order);
+    }
+    var o = orders.filter(function (x) { return x.id === id; })[0];
+    if (!o) return Promise.reject(new Error('订单不存在'));
+    var path = 'data/orders/' + id + '.json';
+    return gh('/contents/' + path).then(function (j) {
+      var latest = JSON.parse(b64dec(j.content));
+      Object.assign(latest, patch);
+      return putFile(path, JSON.stringify(latest), 'update order ' + id, j.sha).then(function () {
+        Object.assign(o, latest);
+        lsSet(K.orders, orders);
+        renderOrders();
+        return latest;
+      });
+    });
+  }
+
+  function onOrderClick(e) {
+    var b = e.target.closest('button[data-act]');
+    if (!b) return;
+    var id = b.dataset.id;
+    if (!cfg.token) { toast('先在「我的」里填 GitHub token'); return; }
+    var o = findOrder(id);
+    if (!o) return;
+    if (b.dataset.act === 'status') {
+      var next = o.status === 'done' ? 'open' : 'done';
+      updateOrder(id, { status: next }).then(function () {
+        toast(next === 'done' ? '已完成' : '未完成');
+      }).catch(function (err) { toast('改不了 · ' + err.message); });
+    } else if (b.dataset.act === 'rate') {
+      var v = Number(b.dataset.v);
+      var cur = Number(o.rating) || 0;
+      var nv = cur === v ? 0 : v;
+      updateOrder(id, { rating: nv }).catch(function (err) { toast('改不了 · ' + err.message); });
+    }
+  }
+
   function switchTab(name) {
     currentTab = name;
     Array.prototype.forEach.call(document.querySelectorAll('.tab'), function (t) {
@@ -643,7 +710,9 @@
       at: isoLocal(now),
       by: cfg.name || '我',
       items: items,
-      total: total
+      total: total,
+      status: 'open',
+      rating: 0
     };
     var path = 'data/orders/' + order.id + '.json';
     var text = JSON.stringify(order);
@@ -706,6 +775,7 @@
     if (b) switchTab(b.dataset.tab);
   });
   $('#menuList').addEventListener('click', onMenuClick);
+  $('#orderList').addEventListener('click', onOrderClick);
   $('#catBar').addEventListener('click', function (e) {
     var b = e.target.closest('button[data-cat]');
     if (!b) return;
