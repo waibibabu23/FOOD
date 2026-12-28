@@ -38,11 +38,12 @@
   var orders = lsGet(K.orders, []);
   var pending = lsGet(K.pending, []);
   var sel = {};
-  var menuSha = null;
   var currentTab = 'menu';
   var syncing = false;
   var lastSyncAt = null;
   var toastTimer = null;
+  var editMode = false;
+  var edClearPhoto = false;
 
   // ---------- GitHub ----------
 
@@ -81,7 +82,6 @@
       return r.json();
     }).then(function (m) {
       menu = m;
-      menuSha = null;
       lsSet(K.menu, m);
     });
   }
@@ -144,7 +144,43 @@
 
   function setSync(text) { $('#syncState').textContent = text; }
 
+  // 菜单写操作：读最新 → 改 → 带 sha 写回
+  function updateMenu(mutator) {
+    return gh('/contents/data/menu.json').then(function (j) {
+      var latest = JSON.parse(b64dec(j.content));
+      mutator(latest);
+      return putFile('data/menu.json', JSON.stringify(latest, null, 2), 'update menu', j.sha)
+        .then(function () {
+          menu = latest;
+          lsSet(K.menu, latest);
+          renderAll();
+          return latest;
+        });
+    });
+  }
+
   // ---------- 数据 ----------
+
+  function findItem(id) {
+    if (!menu || !menu.categories) return null;
+    for (var i = 0; i < menu.categories.length; i++) {
+      var items = menu.categories[i].items || [];
+      for (var j = 0; j < items.length; j++) if (items[j].id === id) return items[j];
+    }
+    return null;
+  }
+
+  function photoUrl(p) {
+    if (!p) return '';
+    if (/^https?:\/\//i.test(p)) return p;
+    return RAW + '/' + String(p).replace(/^\.?\//, '');
+  }
+
+  function linkify(text) {
+    return esc(text).replace(/(https?:\/\/[^\s<>"'，。；！？）]+)/g, function (u) {
+      return '<a href="' + u + '" rel="noopener">' + u + '</a>';
+    });
+  }
 
   function selectedItems() {
     var out = [];
@@ -165,6 +201,10 @@
       Math.random().toString(36).slice(2, 6);
   }
 
+  function newDishId() {
+    return 'd' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
+  }
+
   function isoLocal(d) {
     var off = -d.getTimezoneOffset();
     var sign = off >= 0 ? '+' : '-';
@@ -183,15 +223,29 @@
 
   // ---------- 渲染 ----------
 
+  function thumb(it) {
+    return it.photo ? '<img class="thumb" src="' + esc(photoUrl(it.photo)) + '" alt="">' : '';
+  }
+
   function renderMenu() {
     var el = $('#menuList');
     if (!menu || !menu.categories) { el.innerHTML = '<div class="empty">…</div>'; return; }
     el.innerHTML = menu.categories.map(function (cat) {
       return '<section class="cat"><h2>' + esc(cat.name) + '</h2>' +
         (cat.items || []).map(function (it) {
+          if (editMode) {
+            return '<div class="item">' + thumb(it) +
+              '<div class="item-info" data-act="edit" data-id="' + esc(it.id) + '">' +
+              '<div class="item-name">' + esc(it.name) + '</div>' +
+              '<div class="item-price">¥' + it.price + '</div></div>' +
+              '<button class="icon-btn" data-act="edit" data-id="' + esc(it.id) + '">✎</button>' +
+              '<button class="icon-btn" data-act="del" data-id="' + esc(it.id) + '">✕</button>' +
+              '</div>';
+          }
           var q = sel[it.id] || 0;
-          return '<div class="item">' +
-            '<div class="item-info"><div class="item-name">' + esc(it.name) + '</div>' +
+          return '<div class="item">' + thumb(it) +
+            '<div class="item-info" data-act="info" data-id="' + esc(it.id) + '">' +
+            '<div class="item-name">' + esc(it.name) + '</div>' +
             '<div class="item-price">¥' + it.price + '</div></div>' +
             '<div class="stepper">' +
             (q > 0 ? '<button data-act="minus" data-id="' + esc(it.id) + '">−</button>' +
@@ -205,7 +259,7 @@
 
   function renderCheckout() {
     var items = selectedItems();
-    var show = items.length > 0 && currentTab === 'menu';
+    var show = items.length > 0 && currentTab === 'menu' && !editMode;
     var bar = $('#checkout');
     bar.classList.toggle('show', show);
     if (!show) return;
@@ -237,10 +291,8 @@
   }
 
   function renderMe() {
-    $('#inName').value = cfg.name || '';
-    $('#inToken').value = cfg.token || '';
-    var ta = $('#inMenu');
-    if (document.activeElement !== ta) ta.value = menu ? JSON.stringify(menu, null, 2) : '';
+    if (document.activeElement !== $('#inName')) $('#inName').value = cfg.name || '';
+    if (document.activeElement !== $('#inToken')) $('#inToken').value = cfg.token || '';
     $('#syncInfo').textContent = lastSyncAt ? ('上次同步 ' + lastSyncAt.toLocaleString()) : '';
   }
 
@@ -253,6 +305,175 @@
 
   function renderPageTitle() {
     $('#pageTitle').textContent = ({ menu: '点菜', orders: '订单', me: '我的' })[currentTab] || '点菜';
+  }
+
+  // ---------- 弹层 ----------
+
+  function openModal(html) {
+    $('#modalBody').innerHTML = html;
+    $('#modal').classList.add('show');
+  }
+  function closeModal() { $('#modal').classList.remove('show'); }
+
+  function openDetail(id) {
+    var it = findItem(id);
+    if (!it) return;
+    var html = '';
+    if (it.photo) html += '<img class="detail-photo" src="' + esc(photoUrl(it.photo)) + '" alt="">';
+    html += '<h2>' + esc(it.name) + '</h2><div class="detail-price">¥' + it.price + '</div>';
+    if (it.prep) {
+      html += '<h3>备菜清单</h3><ul class="prep">' +
+        String(it.prep).split('\n').map(function (l) {
+          l = l.trim();
+          return l ? '<li>' + esc(l) + '</li>' : '';
+        }).join('') + '</ul>';
+    }
+    if (it.tutorial) {
+      html += '<h3>教程</h3><div class="tut">' + linkify(it.tutorial) + '</div>';
+    }
+    openModal(html);
+  }
+
+  function openEditor(id) {
+    if (!cfg.token) {
+      toast('先在「我的」里填 GitHub token');
+      switchTab('me');
+      return;
+    }
+    var it = id ? findItem(id) : null;
+    var cats = (menu ? menu.categories || [] : []).map(function (c) { return c.name; });
+    var curCat = cats[0] || '';
+    if (it) {
+      menu.categories.forEach(function (c) {
+        if ((c.items || []).some(function (x) { return x.id === it.id; })) curCat = c.name;
+      });
+    }
+    edClearPhoto = false;
+
+    var html = '<h2>' + (it ? '编辑菜品' : '添加菜品') + '</h2>' +
+      '<label>名称<input id="edName" type="text" value="' + esc(it ? it.name : '') + '"></label>' +
+      '<label>价格<input id="edPrice" type="number" inputmode="decimal" value="' + (it ? it.price : '') + '"></label>' +
+      '<label>分类<select id="edCat">' + cats.map(function (c) {
+        return '<option' + (c === curCat ? ' selected' : '') + '>' + esc(c) + '</option>';
+      }).join('') + '</select></label>' +
+      '<label>照片<input id="edPhoto" type="file" accept="image/*"></label>' +
+      (it && it.photo ? '<div class="ed-photo"><img src="' + esc(photoUrl(it.photo)) + '" alt="">' +
+        '<button id="edPhotoClear" class="linkbtn">删除照片</button></div>' : '') +
+      '<label>备菜清单<textarea id="edPrep" rows="4">' + esc(it && it.prep ? it.prep : '') + '</textarea></label>' +
+      '<label>教程<textarea id="edTut" rows="6">' + esc(it && it.tutorial ? it.tutorial : '') + '</textarea></label>' +
+      '<button id="edSave" class="primary">保存</button>';
+
+    openModal(html);
+
+    var btnClear = $('#edPhotoClear');
+    if (btnClear) {
+      btnClear.addEventListener('click', function () {
+        edClearPhoto = true;
+        btnClear.textContent = '保存后删除';
+      });
+    }
+    $('#edSave').addEventListener('click', function () { saveEditor(it ? it.id : null); });
+  }
+
+  function compressImage(file) {
+    return new Promise(function (resolve, reject) {
+      var url = URL.createObjectURL(file);
+      var img = new Image();
+      img.onload = function () {
+        var max = 1024;
+        var w = img.naturalWidth, h = img.naturalHeight;
+        if (w >= h && w > max) { h = Math.round(h * max / w); w = max; }
+        else if (h > w && h > max) { w = Math.round(w * max / h); h = max; }
+        var c = document.createElement('canvas');
+        c.width = w; c.height = h;
+        c.getContext('2d').drawImage(img, 0, 0, w, h);
+        URL.revokeObjectURL(url);
+        resolve(c.toDataURL('image/jpeg', 0.78));
+      };
+      img.onerror = function () { URL.revokeObjectURL(url); reject(new Error('图片读取失败')); };
+      img.src = url;
+    });
+  }
+
+  function uploadPhoto(dishId, dataUrl) {
+    var b64 = dataUrl.split(',')[1] || '';
+    var path = 'data/photos/' + dishId + '-' + Date.now().toString(36) + '.jpg';
+    return gh('/contents/' + path, {
+      method: 'PUT',
+      body: { message: 'photo ' + dishId, content: b64 }
+    }).then(function () { return path; });
+  }
+
+  function saveEditor(id) {
+    var name = ($('#edName').value || '').trim();
+    if (!name) { toast('菜名不能为空'); return; }
+    var price = Number($('#edPrice').value);
+    if (!isFinite(price) || price < 0) { toast('价格不对'); return; }
+    var cat = $('#edCat').value;
+    var prep = $('#edPrep').value;
+    var tut = $('#edTut').value;
+    var fileInput = $('#edPhoto');
+    var file = fileInput && fileInput.files && fileInput.files[0];
+    var clearPhoto = edClearPhoto;
+    var btn = $('#edSave');
+    btn.disabled = true;
+
+    var dishId = id || newDishId();
+    var photoStep = file
+      ? compressImage(file).then(function (dataUrl) { return uploadPhoto(dishId, dataUrl); })
+      : Promise.resolve(null);
+
+    photoStep.then(function (newPhoto) {
+      return updateMenu(function (m) {
+        var found = null, foundCat = null;
+        (m.categories || []).forEach(function (c) {
+          (c.items || []).forEach(function (x) { if (x.id === dishId) { found = x; foundCat = c; } });
+        });
+        if (id) {
+          if (!found) throw new Error('菜品不存在（可能已在别处被删）');
+          found.name = name;
+          found.price = price;
+          if (newPhoto) found.photo = newPhoto;
+          else if (clearPhoto) delete found.photo;
+          found.prep = prep;
+          found.tutorial = tut;
+          if (foundCat.name !== cat) {
+            foundCat.items = foundCat.items.filter(function (x) { return x.id !== dishId; });
+            var target = (m.categories || []).filter(function (c) { return c.name === cat; })[0];
+            if (!target) { target = { name: cat, items: [] }; m.categories.push(target); }
+            target.items.push(found);
+          }
+        } else {
+          var c2 = (m.categories || []).filter(function (c) { return c.name === cat; })[0];
+          if (!c2) { c2 = { name: cat, items: [] }; m.categories.push(c2); }
+          var obj = { id: dishId, name: name, price: price, prep: prep, tutorial: tut };
+          if (newPhoto) obj.photo = newPhoto;
+          c2.items.push(obj);
+        }
+      });
+    }).then(function () {
+      closeModal();
+      toast(id ? '已保存' : '已添加');
+    }).catch(function (e) {
+      btn.disabled = false;
+      toast('保存失败 · ' + e.message);
+    });
+  }
+
+  function deleteDish(id) {
+    var it = findItem(id);
+    if (!it) return;
+    if (!cfg.token) { toast('先在「我的」里填 GitHub token'); return; }
+    if (!confirm('删除「' + it.name + '」？')) return;
+    updateMenu(function (m) {
+      (m.categories || []).forEach(function (c) {
+        if (c.items) c.items = c.items.filter(function (x) { return x.id !== id; });
+      });
+    }).then(function () {
+      delete sel[id];
+      renderAll();
+      toast('已删除');
+    }).catch(function (e) { toast('删除失败 · ' + e.message); });
   }
 
   // ---------- 交互 ----------
@@ -275,6 +496,19 @@
     el.classList.add('show');
     clearTimeout(toastTimer);
     toastTimer = setTimeout(function () { el.classList.remove('show'); }, 2200);
+  }
+
+  function toggleEdit() {
+    if (!editMode && !cfg.token) {
+      toast('先在「我的」里填 GitHub token');
+      switchTab('me');
+      return;
+    }
+    editMode = !editMode;
+    $('#btnEdit').textContent = editMode ? '完成' : '编辑';
+    $('#btnAddDish').style.display = editMode ? '' : 'none';
+    renderMenu();
+    renderCheckout();
   }
 
   function submitOrder() {
@@ -328,35 +562,25 @@
     syncNow();
   }
 
-  function saveMenu() {
-    var text = $('#inMenu').value;
-    var parsed;
-    try { parsed = JSON.parse(text); } catch (e) { toast('JSON 格式不对'); return; }
-    if (!parsed || !Array.isArray(parsed.categories)) { toast('菜单少了 categories'); return; }
-    var run = menuSha ? Promise.resolve(menuSha) : gh('/contents/data/menu.json').then(function (j) { return j.sha; });
-    run.then(function (sha) {
-      return putFile('data/menu.json', text, 'update menu', sha);
-    }).then(function (j) {
-      menu = parsed;
-      menuSha = j.content && j.content.sha ? j.content.sha : null;
-      lsSet(K.menu, menu);
-      renderAll();
-      toast('菜单已保存');
-    }).catch(function (e) { toast('保存失败 · ' + e.message); });
-  }
-
   function onMenuClick(e) {
-    var b = e.target.closest('button[data-act]');
-    if (!b) return;
-    var id = b.dataset.id;
-    if (b.dataset.act === 'plus') {
+    var el = e.target.closest('[data-act]');
+    if (!el) return;
+    var act = el.dataset.act;
+    var id = el.dataset.id;
+    if (act === 'plus') {
       sel[id] = (sel[id] || 0) + 1;
-    } else {
+      renderMenu(); renderCheckout();
+    } else if (act === 'minus') {
       sel[id] = (sel[id] || 0) - 1;
       if (sel[id] <= 0) delete sel[id];
+      renderMenu(); renderCheckout();
+    } else if (act === 'info') {
+      openDetail(id);
+    } else if (act === 'edit') {
+      openEditor(id);
+    } else if (act === 'del') {
+      deleteDish(id);
     }
-    renderMenu();
-    renderCheckout();
   }
 
   // ---------- 启动 ----------
@@ -369,7 +593,11 @@
   $('#btnSubmit').addEventListener('click', submitOrder);
   $('#btnSync').addEventListener('click', function () { syncNow(); });
   $('#btnSaveCfg').addEventListener('click', saveCfg);
-  $('#btnSaveMenu').addEventListener('click', saveMenu);
+  $('#btnEdit').addEventListener('click', toggleEdit);
+  $('#btnAddDish').addEventListener('click', function () { openEditor(null); });
+  $('#modal').addEventListener('click', function (e) {
+    if (e.target.id === 'modal' || e.target.id === 'modalClose') closeModal();
+  });
   document.addEventListener('visibilitychange', function () {
     if (!document.hidden) syncNow();
   });

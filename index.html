@@ -18,6 +18,10 @@
 
 <main>
   <section id="tab-menu" class="tab active">
+    <div id="menuBar">
+      <button id="btnAddDish" style="display:none">＋ 菜品</button>
+      <button id="btnEdit">编辑</button>
+    </div>
     <div id="menuList"></div>
   </section>
 
@@ -31,11 +35,6 @@
       <label>GitHub token<input id="inToken" type="password" autocomplete="off"></label>
       <button id="btnSaveCfg" class="primary">保存</button>
     </div>
-    <details id="menuEdit">
-      <summary>编辑菜单</summary>
-      <textarea id="inMenu" spellcheck="false"></textarea>
-      <button id="btnSaveMenu" class="primary">保存菜单</button>
-    </details>
     <div id="syncInfo"></div>
   </section>
 </main>
@@ -50,6 +49,13 @@
   <button data-tab="orders">订单</button>
   <button data-tab="me">我的</button>
 </nav>
+
+<div id="modal">
+  <div class="modal-card">
+    <button id="modalClose">×</button>
+    <div id="modalBody"></div>
+  </div>
+</div>
 
 <div id="toast"></div>
 <script src="app.js"></script>
