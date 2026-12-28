@@ -6,7 +6,7 @@
 <meta name="theme-color" content="#ffffff">
 <title>爱的餐厅</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ctext y='26' font-size='26'%3E%F0%9F%8D%9C%3C/text%3E%3C/svg%3E">
-<link rel="stylesheet" href="style.css?v=12">
+<link rel="stylesheet" href="style.css?v=13">
 </head>
 <body>
 
@@ -36,6 +36,7 @@
   </section>
 
   <section id="tab-me" class="tab">
+    <div id="stats"></div>
     <div class="form">
       <label>GitHub token<input id="inToken" type="password" autocomplete="off"></label>
       <button id="btnSaveCfg" class="primary">保存</button>
@@ -57,7 +58,7 @@
 <nav id="tabbar">
   <button class="active" data-tab="menu">点菜</button>
   <button data-tab="orders">订单</button>
-  <button data-tab="me">我的</button>
+  <button data-tab="me">设置</button>
 </nav>
 
 <div id="modal">
@@ -68,6 +69,6 @@
 </div>
 
 <div id="toast"></div>
-<script src="app.js?v=12"></script>
+<script src="app.js?v=13"></script>
 </body>
 </html>

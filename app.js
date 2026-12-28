@@ -60,6 +60,8 @@
   var orderSel = {};
   var oTmp = null;
   var oTmpId = null;
+  var odId = null;
+  var odQty = {};
   var photoCache = {};
   var photoPending = {};
   var dbPromise = null;
@@ -174,8 +176,8 @@
       .catch(function (e) {
         var msg = e.message || '网络错误';
         if (e && e.name === 'AbortError') msg = '网络超时，稍后再试';
-        else if (/rate limit/i.test(msg)) msg = 'GitHub 限流，稍后再试或到「我的」填 token';
-        else if (/Bad credentials/i.test(msg)) msg = 'token 无效或已过期，请到「我的」更新';
+        else if (/rate limit/i.test(msg)) msg = 'GitHub 限流，稍后再试或到「设置」填 token';
+        else if (/Bad credentials/i.test(msg)) msg = 'token 无效或已过期，请到「设置」更新';
         else if (!e.status) msg = '网络不可用，显示本地数据';
         setSync('同步失败 · ' + msg);
       })
@@ -466,7 +468,7 @@
     }).concat(orders);
     list.sort(function (a, b) { return String(b.at || '').localeCompare(String(a.at || '')); });
     var el = $('#orderList');
-    if (!list.length) { el.innerHTML = '<div class="empty">暂无订单</div>'; updateOrderSelInfo(); return; }
+    if (!list.length) { el.innerHTML = '<div class="empty">暂无订单</div>'; updateOrderSelInfo(); renderStats(); return; }
     el.innerHTML = list.map(function (o) {
       var done = o.status === 'done';
       var picked = !!orderSel[o.id];
@@ -483,11 +485,36 @@
         (orderEdit ? '' : '<div class="o-foot">' +
           '<span class="status-btn' + (done ? ' done' : '') + '">' + (done ? '已完成' : '未完成') + '</span>' +
           starsStatic(o) +
+          '<button class="o-add" data-act="adddish" data-id="' + esc(o.id) + '">加菜</button>' +
           '<span class="o-chev">›</span>' +
           '</div>') +
         '</div>';
     }).join('');
     updateOrderSelInfo();
+    renderStats();
+  }
+
+  function renderStats() {
+    var el = $('#stats');
+    if (!el) return;
+    var count = orders.length;
+    var amount = 0;
+    var earliest = null;
+    orders.forEach(function (o) {
+      amount += Number(o.total) || 0;
+      var d = new Date(o.at);
+      if (!isNaN(d.getTime()) && (!earliest || d < earliest)) earliest = d;
+    });
+    var days = 0;
+    if (earliest) {
+      var t0 = new Date(earliest.getFullYear(), earliest.getMonth(), earliest.getDate());
+      var now = new Date();
+      var t1 = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+      days = Math.max(1, Math.floor((t1 - t0) / 86400000) + 1);
+    }
+    el.innerHTML = '<div class="stat"><b>' + days + '</b><span>天数</span></div>' +
+      '<div class="stat"><b>' + count + '</b><span>单数</span></div>' +
+      '<div class="stat"><b>¥' + amount + '</b><span>金额</span></div>';
   }
 
   function renderMe() {
@@ -499,6 +526,7 @@
     renderCatBar();
     renderMenu();
     renderOrders();
+    renderStats();
     renderMe();
     renderCheckout();
   }
@@ -539,7 +567,7 @@
 
   function openEditor(id) {
     if (!cfg.token) {
-      toast('先在「我的」里填 GitHub token');
+      toast('先在「设置」里填 GitHub token');
       switchTab('me');
       return;
     }
@@ -709,7 +737,7 @@
   function deleteDish(id) {
     var it = findItem(id);
     if (!it) return;
-    if (!cfg.token) { toast('先在「我的」里填 GitHub token'); return; }
+    if (!cfg.token) { toast('先在「设置」里填 GitHub token'); return; }
     openModal('<h2>删除「' + esc(it.name) + '」？</h2>' +
       '<button id="delYes" class="primary">删除</button>');
     $('#delYes').addEventListener('click', function () {
@@ -772,13 +800,140 @@
       renderOrders();
       return;
     }
+    if (e.target.closest('button[data-act="adddish"]')) {
+      openOrderDishes(id);
+      return;
+    }
     openOrderModal(id);
+  }
+
+  function findMenuItemByName(name) {
+    if (!menu || !menu.categories) return null;
+    for (var i = 0; i < menu.categories.length; i++) {
+      var items = menu.categories[i].items || [];
+      for (var j = 0; j < items.length; j++) if (items[j].name === name) return items[j];
+    }
+    return null;
+  }
+
+  function odPriceOf(name) {
+    var mi = findMenuItemByName(name);
+    if (mi) return Number(mi.price) || 0;
+    var o = findOrder(odId);
+    var found = null;
+    ((o && o.items) || []).forEach(function (i) { if (i.name === name) found = i; });
+    return found ? (Number(found.price) || 0) : 0;
+  }
+
+  function odTotal() {
+    var total = 0;
+    Object.keys(odQty).forEach(function (name) {
+      var q = odQty[name] || 0;
+      if (q > 0) total += odPriceOf(name) * q;
+    });
+    return total;
+  }
+
+  function odRowsHtml() {
+    var html = '';
+    (menu && menu.categories || []).forEach(function (cat) {
+      html += '<div class="od-cat">' + esc(cat.name) + '</div>';
+      (cat.items || []).forEach(function (it) {
+        var q = odQty[it.name] || 0;
+        html += '<div class="sel-row">' +
+          '<span class="sel-name">' + esc(it.name) + '</span>' +
+          '<span class="sel-price">¥' + it.price + '</span>' +
+          '<div class="stepper">' +
+          (q > 0 ? '<button data-oact="minus" data-name="' + esc(it.name) + '">−</button>' +
+            '<span class="qty">' + q + '</span>' : '') +
+          '<button class="plus" data-oact="plus" data-name="' + esc(it.name) + '">+</button>' +
+          '</div></div>';
+      });
+    });
+    // 订单里有、菜单里已没有的菜
+    var o = findOrder(odId);
+    ((o && o.items) || []).forEach(function (it) {
+      if (findMenuItemByName(it.name)) return;
+      var q = odQty[it.name] || 0;
+      if (q <= 0) return;
+      html += '<div class="sel-row">' +
+        '<span class="sel-name">' + esc(it.name) + '</span>' +
+        '<span class="sel-price">¥' + it.price + '</span>' +
+        '<div class="stepper">' +
+        '<button data-oact="minus" data-name="' + esc(it.name) + '">−</button>' +
+        '<span class="qty">' + q + '</span>' +
+        '<button class="plus" data-oact="plus" data-name="' + esc(it.name) + '">+</button>' +
+        '</div></div>';
+    });
+    return html;
+  }
+
+  function renderOrderDishes() {
+    var card = document.querySelector('.modal-card');
+    var st = card ? card.scrollTop : 0;
+    openModal('<h2>加菜 / 退菜</h2>' +
+      '<div class="od-list">' + odRowsHtml() + '</div>' +
+      '<div class="od-total">合计 ¥' + odTotal() + '</div>' +
+      '<button id="odSubmit" class="primary">提交</button>');
+    var c2 = document.querySelector('.modal-card');
+    if (c2) c2.scrollTop = st;
+  }
+
+  function openOrderDishes(id) {
+    var o = findOrder(id);
+    if (!o) return;
+    if (!cfg.token) { toast('先在「设置」里填 GitHub token'); return; }
+    odId = id;
+    odQty = {};
+    (o.items || []).forEach(function (i) { odQty[i.name] = i.qty; });
+    renderOrderDishes();
+  }
+
+  function submitOrderDishes() {
+    var id = odId;
+    var o = findOrder(id);
+    if (!o) { closeModal(); return; }
+    var items = [];
+    var total = 0;
+    (menu && menu.categories || []).forEach(function (cat) {
+      (cat.items || []).forEach(function (it) {
+        var q = odQty[it.name] || 0;
+        if (q > 0) { items.push({ name: it.name, price: it.price, qty: q }); total += it.price * q; }
+      });
+    });
+    (o.items || []).forEach(function (it) {
+      if (findMenuItemByName(it.name)) return;
+      var q = odQty[it.name] || 0;
+      if (q > 0) { items.push({ name: it.name, price: it.price, qty: q }); total += it.price * q; }
+    });
+    if (!items.length) { toast('至少要有一道菜'); return; }
+    if (JSON.stringify(items) === JSON.stringify(o.items || []) && total === (o.total || 0)) {
+      closeModal();
+      return;
+    }
+    var btn = $('#odSubmit');
+    if (btn) btn.disabled = true;
+    var prevItems = (o.items || []).slice();
+    var prevTotal = o.total;
+    o.items = items;
+    o.total = total;
+    renderOrders();
+    updateOrder(id, { items: items, total: total }).then(function () {
+      closeModal();
+      toast('已更新');
+    }).catch(function (err) {
+      o.items = prevItems;
+      o.total = prevTotal;
+      renderOrders();
+      if (btn) btn.disabled = false;
+      toast('保存失败 · ' + err.message);
+    });
   }
 
   function openOrderModal(id) {
     var o = findOrder(id);
     if (!o) return;
-    if (!cfg.token) { toast('先在「我的」里填 GitHub token'); return; }
+    if (!cfg.token) { toast('先在「设置」里填 GitHub token'); return; }
     oTmpId = id;
     oTmp = { status: o.status === 'done' ? 'done' : 'open', rating: Number(o.rating) || 0 };
     var html = '<h2>' + fmtTime(o.at) + ' · ¥' + (o.total || 0) + '</h2>' +
@@ -822,6 +977,15 @@
   }
 
   function onModalBodyClick(e) {
+    var ob = e.target.closest('button[data-oact]');
+    if (ob) {
+      var onm = ob.dataset.name;
+      if (ob.dataset.oact === 'plus') odQty[onm] = (odQty[onm] || 0) + 1;
+      else { odQty[onm] = (odQty[onm] || 0) - 1; if (odQty[onm] <= 0) delete odQty[onm]; }
+      renderOrderDishes();
+      return;
+    }
+    if (e.target.id === 'odSubmit') { submitOrderDishes(); return; }
     var sb = e.target.closest('button[data-sact]');
     if (sb) {
       var sid = sb.dataset.id;
@@ -909,7 +1073,7 @@
   }
 
   function toggleOrderEdit() {
-    if (!orderEdit && !cfg.token) { toast('先在「我的」里填 GitHub token'); switchTab('me'); return; }
+    if (!orderEdit && !cfg.token) { toast('先在「设置」里填 GitHub token'); switchTab('me'); return; }
     orderEdit = !orderEdit;
     orderSel = {};
     $('#btnOrderEdit').textContent = orderEdit ? '完成' : '编辑';
@@ -990,7 +1154,7 @@
 
   function toggleEdit() {
     if (!editMode && !cfg.token) {
-      toast('先在「我的」里填 GitHub token');
+      toast('先在「设置」里填 GitHub token');
       switchTab('me');
       return;
     }
@@ -1003,7 +1167,7 @@
 
   function submitOrder() {
     if (!cfg.token) {
-      toast('先在「我的」里填 GitHub token');
+      toast('先在「设置」里填 GitHub token');
       switchTab('me');
       return;
     }
