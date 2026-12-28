@@ -33,7 +33,7 @@
     return new TextDecoder().decode(bytes);
   }
 
-  var cfg = Object.assign({ name: '', token: '' }, lsGet(K.cfg, {}));
+  var cfg = Object.assign({ token: '' }, lsGet(K.cfg, {}));
   var menu = lsGet(K.menu, null);
   var orders = lsGet(K.orders, []);
   var pending = lsGet(K.pending, []);
@@ -112,7 +112,7 @@
     var chain = Promise.resolve();
     pending.forEach(function (p) {
       chain = chain.then(function () {
-        return putFile(p.path, p.content, 'order ' + p.order.id + ' by ' + p.order.by)
+        return putFile(p.path, p.content, 'order ' + p.order.id)
           .catch(function () { left.push(p); });
       });
     });
@@ -354,7 +354,6 @@
       var done = o.status === 'done';
       return '<div class="order">' +
         '<div class="o-top">' +
-        '<span class="o-by">' + esc(o.by || '') + '</span>' +
         '<span class="o-time">' + fmtTime(o.at) + '</span>' +
         (o._pending ? '<span class="badge">待同步</span>' : '') +
         '<span class="o-total">¥' + (o.total || 0) + '</span>' +
@@ -372,7 +371,6 @@
   }
 
   function renderMe() {
-    if (document.activeElement !== $('#inName')) $('#inName').value = cfg.name || '';
     if (document.activeElement !== $('#inToken')) $('#inToken').value = cfg.token || '';
     $('#syncInfo').textContent = lastSyncAt ? ('上次同步 ' + lastSyncAt.toLocaleString()) : '';
   }
@@ -712,7 +710,6 @@
       v: 1,
       id: newOrderId(),
       at: isoLocal(now),
-      by: cfg.name || '我',
       items: items,
       total: total,
       status: 'open',
@@ -723,7 +720,7 @@
     var btn = $('#btnSubmit');
     btn.disabled = true;
 
-    putFile(path, text, 'order ' + order.id + ' by ' + order.by).then(function () {
+    putFile(path, text, 'order ' + order.id).then(function () {
       orders.unshift(order);
       orders.sort(function (a, b) { return String(b.at || '').localeCompare(String(a.at || '')); });
       lsSet(K.orders, orders);
@@ -744,7 +741,6 @@
   }
 
   function saveCfg() {
-    cfg.name = $('#inName').value.trim();
     cfg.token = $('#inToken').value.trim();
     lsSet(K.cfg, cfg);
     toast('已保存');
