@@ -44,6 +44,7 @@
   var toastTimer = null;
   var editMode = false;
   var edClearPhoto = false;
+  var catFilter = '';
 
   // ---------- GitHub ----------
 
@@ -182,6 +183,55 @@
     });
   }
 
+  function normPrep(p) {
+    if (!p) return [];
+    if (typeof p === 'string') {
+      return p.split('\n').map(function (l) { return l.trim(); }).filter(Boolean).map(function (l) {
+        return { name: l, qty: '', price: null };
+      });
+    }
+    if (Array.isArray(p)) {
+      return p.map(function (r) {
+        if (typeof r === 'string') return { name: r, qty: '', price: null };
+        return {
+          name: r && r.name ? String(r.name) : '',
+          qty: r && r.qty ? String(r.qty) : '',
+          price: (r && r.price !== null && r.price !== undefined && r.price !== '') ? Number(r.price) : null
+        };
+      });
+    }
+    return [];
+  }
+
+  function prepSum(prep) {
+    var sum = 0, any = false;
+    normPrep(prep).forEach(function (r) {
+      if (r.price !== null && isFinite(r.price)) { sum += r.price; any = true; }
+    });
+    return any ? Math.round(sum * 100) / 100 : null;
+  }
+
+  function prepTableHtml(prep) {
+    var rows = normPrep(prep);
+    if (!rows.length) return '';
+    return '<table class="prep-table"><thead><tr><th>名称</th><th>数量</th><th>价格</th></tr></thead><tbody>' +
+      rows.map(function (r) {
+        return '<tr><td>' + esc(r.name) + '</td><td>' + esc(r.qty) + '</td><td>' +
+          (r.price === null ? '' : '¥' + r.price) + '</td></tr>';
+      }).join('') +
+      '</tbody></table>';
+  }
+
+  function prepRowHtml(r) {
+    return '<div class="prep-row">' +
+      '<input class="p-name" placeholder="名称" value="' + esc(r.name || '') + '">' +
+      '<input class="p-qty" placeholder="数量" value="' + esc(r.qty || '') + '">' +
+      '<input class="p-price" placeholder="价格" inputmode="decimal" value="' +
+      (r.price === null || r.price === undefined ? '' : r.price) + '">' +
+      '<button class="p-del" type="button">✕</button>' +
+      '</div>';
+  }
+
   function selectedItems() {
     var out = [];
     if (!menu) return out;
@@ -227,10 +277,24 @@
     return it.photo ? '<img class="thumb" src="' + esc(photoUrl(it.photo)) + '" alt="">' : '';
   }
 
+  function renderCatBar() {
+    var el = $('#catBar');
+    if (!el) return;
+    var cats = (menu && menu.categories) ? menu.categories.map(function (c) { return c.name; }) : [];
+    if (catFilter && cats.indexOf(catFilter) < 0) catFilter = '';
+    var html = '<button data-cat=""' + (catFilter === '' ? ' class="active"' : '') + '>全部</button>';
+    cats.forEach(function (c) {
+      html += '<button data-cat="' + esc(c) + '"' + (catFilter === c ? ' class="active"' : '') + '>' + esc(c) + '</button>';
+    });
+    el.innerHTML = html;
+  }
+
   function renderMenu() {
     var el = $('#menuList');
     if (!menu || !menu.categories) { el.innerHTML = '<div class="empty">…</div>'; return; }
-    el.innerHTML = menu.categories.map(function (cat) {
+    var cats = menu.categories.filter(function (c) { return !catFilter || c.name === catFilter; });
+    if (!cats.length) cats = menu.categories;
+    el.innerHTML = cats.map(function (cat) {
       return '<section class="cat"><h2>' + esc(cat.name) + '</h2>' +
         (cat.items || []).map(function (it) {
           if (editMode) {
@@ -297,6 +361,7 @@
   }
 
   function renderAll() {
+    renderCatBar();
     renderMenu();
     renderOrders();
     renderMe();
@@ -321,12 +386,11 @@
     var html = '';
     if (it.photo) html += '<img class="detail-photo" src="' + esc(photoUrl(it.photo)) + '" alt="">';
     html += '<h2>' + esc(it.name) + '</h2><div class="detail-price">¥' + it.price + '</div>';
-    if (it.prep) {
-      html += '<h3>备菜清单</h3><ul class="prep">' +
-        String(it.prep).split('\n').map(function (l) {
-          l = l.trim();
-          return l ? '<li>' + esc(l) + '</li>' : '';
-        }).join('') + '</ul>';
+    var prepHtml = prepTableHtml(it.prep);
+    if (prepHtml) {
+      var psum = prepSum(it.prep);
+      html += '<h3>备菜清单</h3>' + prepHtml +
+        (psum === null ? '' : '<div class="prep-total">合计 ¥' + psum + '</div>');
     }
     if (it.tutorial) {
       html += '<h3>教程</h3><div class="tut">' + linkify(it.tutorial) + '</div>';
@@ -352,18 +416,35 @@
 
     var html = '<h2>' + (it ? '编辑菜品' : '添加菜品') + '</h2>' +
       '<label>名称<input id="edName" type="text" value="' + esc(it ? it.name : '') + '"></label>' +
-      '<label>价格<input id="edPrice" type="number" inputmode="decimal" value="' + (it ? it.price : '') + '"></label>' +
+      '<label>总价<input id="edPrice" type="number" inputmode="decimal" value="' + (it ? it.price : '') + '"><span id="edPriceNote" class="note"></span></label>' +
       '<label>分类<select id="edCat">' + cats.map(function (c) {
         return '<option' + (c === curCat ? ' selected' : '') + '>' + esc(c) + '</option>';
       }).join('') + '</select></label>' +
       '<label>照片<input id="edPhoto" type="file" accept="image/*"></label>' +
       (it && it.photo ? '<div class="ed-photo"><img src="' + esc(photoUrl(it.photo)) + '" alt="">' +
         '<button id="edPhotoClear" class="linkbtn">删除照片</button></div>' : '') +
-      '<label>备菜清单<textarea id="edPrep" rows="4">' + esc(it && it.prep ? it.prep : '') + '</textarea></label>' +
+      '<div class="prep-edit"><div class="prep-head">备菜清单</div>' +
+      '<div class="prep-cols"><span>名称</span><span>数量</span><span>价格</span><span></span></div>' +
+      '<div id="prepRows">' + normPrep(it ? it.prep : null).map(prepRowHtml).join('') + '</div>' +
+      '<button id="edAddPrep" type="button" class="linkbtn">＋ 添加一行</button></div>' +
       '<label>教程<textarea id="edTut" rows="6">' + esc(it && it.tutorial ? it.tutorial : '') + '</textarea></label>' +
       '<button id="edSave" class="primary">保存</button>';
 
     openModal(html);
+
+    var prepRows = $('#prepRows');
+    prepRows.addEventListener('click', function (e) {
+      if (e.target.classList.contains('p-del')) {
+        var row = e.target.closest('.prep-row');
+        if (row) row.parentNode.removeChild(row);
+        recalcEditorPrice();
+      }
+    });
+    prepRows.addEventListener('input', recalcEditorPrice);
+    $('#edAddPrep').addEventListener('click', function () {
+      prepRows.insertAdjacentHTML('beforeend', prepRowHtml({ name: '', qty: '', price: null }));
+    });
+    recalcEditorPrice();
 
     var btnClear = $('#edPhotoClear');
     if (btnClear) {
@@ -373,6 +454,24 @@
       });
     }
     $('#edSave').addEventListener('click', function () { saveEditor(it ? it.id : null); });
+  }
+
+  function recalcEditorPrice() {
+    var sum = 0, any = false;
+    Array.prototype.forEach.call(document.querySelectorAll('#prepRows .prep-row'), function (r) {
+      var v = r.querySelector('.p-price').value.trim();
+      if (v !== '') {
+        var n = Number(v);
+        if (isFinite(n)) { sum += n; any = true; }
+      }
+    });
+    var note = $('#edPriceNote');
+    if (any) {
+      $('#edPrice').value = Math.round(sum * 100) / 100;
+      if (note) note.textContent = '按备菜清单合计';
+    } else if (note) {
+      note.textContent = '';
+    }
   }
 
   function compressImage(file) {
@@ -410,7 +509,15 @@
     var price = Number($('#edPrice').value);
     if (!isFinite(price) || price < 0) { toast('价格不对'); return; }
     var cat = $('#edCat').value;
-    var prep = $('#edPrep').value;
+    var prep = [];
+    Array.prototype.forEach.call(document.querySelectorAll('#prepRows .prep-row'), function (r) {
+      var nm = r.querySelector('.p-name').value.trim();
+      var qty = r.querySelector('.p-qty').value.trim();
+      var pv = r.querySelector('.p-price').value.trim();
+      if (!nm && !qty && pv === '') return;
+      var pn = pv === '' ? null : Number(pv);
+      prep.push({ name: nm, qty: qty, price: (pn === null || isFinite(pn)) ? pn : null });
+    });
     var tut = $('#edTut').value;
     var fileInput = $('#edPhoto');
     var file = fileInput && fileInput.files && fileInput.files[0];
@@ -599,6 +706,13 @@
     if (b) switchTab(b.dataset.tab);
   });
   $('#menuList').addEventListener('click', onMenuClick);
+  $('#catBar').addEventListener('click', function (e) {
+    var b = e.target.closest('button[data-cat]');
+    if (!b) return;
+    catFilter = b.dataset.cat;
+    renderCatBar();
+    renderMenu();
+  });
   $('#btnSubmit').addEventListener('click', submitOrder);
   $('#btnSync').addEventListener('click', function () { syncNow(); });
   $('#btnSaveCfg').addEventListener('click', saveCfg);
