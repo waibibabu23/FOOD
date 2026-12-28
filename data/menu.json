@@ -1,0 +1,48 @@
+{
+  "version": 1,
+  "categories": [
+    {
+      "name": "热菜",
+      "items": [
+        { "id": "h1", "name": "宫保鸡丁", "price": 38 },
+        { "id": "h2", "name": "鱼香肉丝", "price": 32 },
+        { "id": "h3", "name": "麻婆豆腐", "price": 26 },
+        { "id": "h4", "name": "红烧肉", "price": 48 },
+        { "id": "h5", "name": "番茄炒蛋", "price": 22 },
+        { "id": "h6", "name": "清炒时蔬", "price": 18 },
+        { "id": "h7", "name": "水煮鱼", "price": 58 },
+        { "id": "h8", "name": "酸辣土豆丝", "price": 18 }
+      ]
+    },
+    {
+      "name": "凉菜",
+      "items": [
+        { "id": "c1", "name": "拍黄瓜", "price": 12 },
+        { "id": "c2", "name": "凉拌木耳", "price": 16 },
+        { "id": "c3", "name": "口水鸡", "price": 28 }
+      ]
+    },
+    {
+      "name": "主食",
+      "items": [
+        { "id": "s1", "name": "米饭", "price": 2 },
+        { "id": "s2", "name": "蛋炒饭", "price": 18 },
+        { "id": "s3", "name": "葱油拌面", "price": 16 }
+      ]
+    },
+    {
+      "name": "汤",
+      "items": [
+        { "id": "t1", "name": "紫菜蛋花汤", "price": 12 },
+        { "id": "t2", "name": "冬瓜排骨汤", "price": 28 }
+      ]
+    },
+    {
+      "name": "饮品",
+      "items": [
+        { "id": "d1", "name": "可乐", "price": 5 },
+        { "id": "d2", "name": "酸梅汤", "price": 8 }
+      ]
+    }
+  ]
+}
